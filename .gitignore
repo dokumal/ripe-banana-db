@@ -1,0 +1,24 @@
+# Rust / Cargo Build-Artefakte
+/target/
+**/*.rs.bk
+*.pdb
+
+# Hinweis: Cargo.lock wird bei Binary-Projekten bewusst MIT committed
+# (für reproduzierbare Builds).
+
+# Lokale Umgebungsvariablen / DB-Zugangsdaten
+.env
+.env.*
+!.env.example
+
+# IDEs & Editoren (RustRover / JetBrains, VS Code, Vim)
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+
+# Betriebssystem-Dateien (Windows / macOS)
+Thumbs.db
+Desktop.ini
+.DS_Store

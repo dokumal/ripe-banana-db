@@ -1,9 +1,56 @@
-use logos::Logos;
+use logos::{FilterResult, Lexer, Logos};
 use std::fmt;
 use std::ops::Range;
 
-/// Byte-Bereich (Start..Ende) eines Tokens im Eingabetext.
 pub type Span = Range<usize>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LexError {
+    #[default]
+    UnexpectedToken,
+    InvalidInteger,
+    InvalidFloat,
+    UnterminatedString,
+    InvalidEscapeSequence(String),
+    UnterminatedBlockComment,
+    InvalidQuotedIdent,
+}
+
+impl fmt::Display for LexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LexError::UnexpectedToken => write!(f, "unexpected token"),
+            LexError::InvalidInteger => write!(f, "invalid integer literal"),
+            LexError::InvalidFloat => write!(f, "invalid float literal"),
+            LexError::UnterminatedString => write!(f, "unterminated string literal"),
+            LexError::InvalidEscapeSequence(seq) => write!(f, "invalid escape sequence: {seq}"),
+            LexError::UnterminatedBlockComment => write!(f, "unterminated block comment"),
+            LexError::InvalidQuotedIdent => write!(f, "invalid or unterminated quoted identifier"),
+        }
+    }
+}
+
+impl std::error::Error for LexError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpannedLexError {
+    pub error: LexError,
+    pub span: Span,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl fmt::Display for SpannedLexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "lex error at {}:{}: {}",
+            self.line, self.column, self.error
+        )
+    }
+}
+
+impl std::error::Error for SpannedLexError {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpannedToken {
@@ -11,138 +58,143 @@ pub struct SpannedToken {
     pub span: Span,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct LexError {
-    pub span: Span,
-    pub slice: String,
-}
-
-impl fmt::Display for LexError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Ungültiges Token '{}' an Position {}..{}",
-            self.slice, self.span.start, self.span.end
-        )
-    }
-}
-
-impl std::error::Error for LexError {}
-
-/// Gemeinsame Tokens für SDL (Schema) und EdgeQL (Queries).
 #[derive(Logos, Debug, Clone, PartialEq)]
+#[logos(error = LexError)]
 #[logos(skip r"[ \t\r\n\f]+")]
-#[logos(skip(r"#[^\n]*", allow_greedy = true))]
+#[logos(skip(r"//[^\r\n]*", allow_greedy = true))]
 pub enum Token {
-    // --- EdgeQL Query-Keywords ---
-    #[regex("(?i)select")]
-    Select,
-    #[regex("(?i)insert")]
-    Insert,
-    #[regex("(?i)update")]
-    Update,
-    #[regex("(?i)delete")]
-    Delete,
-    #[regex("(?i)filter")]
-    Filter,
-    #[regex("(?i)set")]
-    Set,
-    #[regex("(?i)order")]
-    Order,
-    #[regex("(?i)by")]
-    By,
-    #[regex("(?i)asc")]
-    Asc,
-    #[regex("(?i)desc")]
-    Desc,
-    #[regex("(?i)limit")]
-    Limit,
-    #[regex("(?i)offset")]
-    Offset,
+    // --- Block comments (supports nesting, skipped via FilterResult::Skip) ---
+    #[token("/*", lex_block_comment)]
+    BlockComment,
 
-    // --- SDL Schema-Keywords ---
-    #[regex("(?i)module")]
-    Module,
-    #[regex("(?i)type")]
+    // --- SDL keywords ---
+    #[token("schema")]
+    Schema,
+    #[token("type")]
     Type,
-    #[regex("(?i)property")]
-    Property,
-    #[regex("(?i)link")]
-    Link,
-    #[regex("(?i)required")]
-    Required,
-    #[regex("(?i)optional")]
-    Optional,
-    #[regex("(?i)single")]
-    Single,
-    #[regex("(?i)multi")]
-    Multi,
-    #[regex("(?i)constraint")]
-    Constraint,
-    #[regex("(?i)exclusive")]
-    Exclusive,
-    #[regex("(?i)default")]
-    Default,
+    #[token("mixin")]
+    Mixin,
+    #[token("struct")]
+    Struct,
+    #[token("enum")]
+    Enum,
+    #[token("with")]
+    With,
+    #[token("via")]
+    Via,
+    #[token("policy")]
+    Policy,
 
-    // --- Logik & Literale ---
-    #[regex("(?i)and")]
-    And,
-    #[regex("(?i)or")]
-    Or,
-    #[regex("(?i)not")]
-    Not,
-    #[regex("(?i)in")]
+    // --- EdgeQL (Variant 2) query & mutation keywords ---
+    #[token("from")]
+    From,
+    #[token("in")]
     In,
-    #[regex("(?i)exists")]
-    Exists,
-    #[regex("(?i)true")]
-    True,
-    #[regex("(?i)false")]
-    False,
+    #[token("where")]
+    Where,
+    #[token("order")]
+    Order,
+    #[token("by")]
+    By,
+    #[token("asc")]
+    Asc,
+    #[token("desc")]
+    Desc,
+    #[token("limit")]
+    Limit,
+    #[token("offset")]
+    Offset,
+    #[token("select")]
+    Select,
+    #[token("group")]
+    Group,
+    #[token("distinct")]
+    Distinct,
+    #[token("as")]
+    As,
+    #[token("let")]
+    Let,
+    #[token("recurse")]
+    Recurse,
+    #[token("insert")]
+    Insert,
+    #[token("update")]
+    Update,
+    #[token("upsert")]
+    Upsert,
+    #[token("delete")]
+    Delete,
+    #[token("set")]
+    Set,
+    #[token("returning")]
+    Returning,
+    #[token("on")]
+    On,
 
-    // --- Klammern & Satzzeichen ---
-    #[token("{")]
-    LBrace,
-    #[token("}")]
-    RBrace,
-    #[token("(")]
-    LParen,
-    #[token(")")]
-    RParen,
-    #[token("[")]
-    LBracket,
-    #[token("]")]
-    RBracket,
-    #[token(",")]
-    Comma,
-    #[token(";")]
-    Semicolon,
-    #[token(":")]
-    Colon,
-    #[token(".")]
-    Dot,
+    // --- Special value / scope keywords ---
+    #[token("true", |_| true)]
+    #[token("false", |_| false)]
+    Bool(bool),
+    #[token("null")]
+    Null,
+    #[token("self")]
+    SelfKw,
 
-    // --- Operatoren (mehrzeichen vor einzeichen) ---
-    #[token(":=")]
-    Assign,
-    #[token("+=")]
-    PlusAssign,
-    #[token("-=")]
-    MinusAssign,
+    // --- Literals ---
+    #[regex(r"[0-9][0-9_]*", lex_int)]
+    Int(i64),
+
+    #[regex(
+        r"[0-9][0-9_]*(\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)",
+        lex_float
+    )]
+    Float(f64),
+
+    #[token("\"", lex_string)]
+    String(String),
+
+    // --- Parameters ($name) ---
+    #[regex(r"\$[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice()[1..].to_owned())]
+    Param(String),
+
+    // --- Identifiers (plain or backtick-escaped) ---
+    #[regex(r"[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_owned())]
+    Ident(String),
+
+    #[token("`", lex_quoted_ident)]
+    QuotedIdent(String),
+
+    // --- Multi-character operators ---
+    #[token("=>")]
+    FatArrow,
+    #[token("?.")]
+    QuestionDot,
+    #[token("??")]
+    DoubleQuestion,
+    #[token("==")]
+    EqEq,
     #[token("!=")]
-    NotEq,
+    BangEq,
     #[token("<=")]
     LtEq,
     #[token(">=")]
     GtEq,
-    #[token("->")]
-    Arrow,
+    #[token("&&")]
+    AndAnd,
+    #[token("||")]
+    OrOr,
+
+    // --- Single-character operators & delimiters ---
     #[token("=")]
     Eq,
     #[token("<")]
     Lt,
     #[token(">")]
     Gt,
+    #[token("!")]
+    Bang,
+    #[token("?")]
+    Question,
     #[token("+")]
     Plus,
     #[token("-")]
@@ -151,75 +203,240 @@ pub enum Token {
     Star,
     #[token("/")]
     Slash,
-
-    // --- Werte & Bezeichner ---
-    #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<f64>().ok())]
-    Float(f64),
-
-    #[regex(r"[0-9]+", |lex| lex.slice().parse::<i64>().ok())]
-    Int(i64),
-
-    #[regex(r"'([^'\\]|\\.)*'", parse_string)]
-    #[regex(r#""([^"\\]|\\.)*""#, parse_string)]
-    String(String),
-
-    #[regex(r"`[^`]+`", parse_quoted_ident)]
-    #[regex(r"[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
-    Ident(String),
+    #[token("%")]
+    Percent,
+    #[token(".")]
+    Dot,
+    #[token(",")]
+    Comma,
+    #[token(":")]
+    Colon,
+    #[token(";")]
+    Semicolon,
+    #[token("@")]
+    At,
+    #[token("(")]
+    LParen,
+    #[token(")")]
+    RParen,
+    #[token("{")]
+    LBrace,
+    #[token("}")]
+    RBrace,
+    #[token("[")]
+    LBracket,
+    #[token("]")]
+    RBracket,
 }
 
-fn parse_string(lex: &mut logos::Lexer<Token>) -> Option<String> {
-    let slice = lex.slice();
-    // Äußere Quotes ('...' oder "...") entfernen
-    let inner = &slice[1..slice.len() - 1];
-    let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
+impl Token {
+    /// Returns the identifier string for `Ident`, `QuotedIdent`, or contextual keywords
+    /// that the parser may choose to accept as field/attribute names.
+    pub fn as_ident_like(&self) -> Option<&str> {
+        match self {
+            Token::Ident(s) | Token::QuotedIdent(s) => Some(s.as_str()),
+            Token::Schema => Some("schema"),
+            Token::Type => Some("type"),
+            Token::Mixin => Some("mixin"),
+            Token::Struct => Some("struct"),
+            Token::Enum => Some("enum"),
+            Token::With => Some("with"),
+            Token::Via => Some("via"),
+            Token::Policy => Some("policy"),
+            Token::From => Some("from"),
+            Token::In => Some("in"),
+            Token::Where => Some("where"),
+            Token::Order => Some("order"),
+            Token::By => Some("by"),
+            Token::Asc => Some("asc"),
+            Token::Desc => Some("desc"),
+            Token::Limit => Some("limit"),
+            Token::Offset => Some("offset"),
+            Token::Select => Some("select"),
+            Token::Group => Some("group"),
+            Token::Distinct => Some("distinct"),
+            Token::As => Some("as"),
+            Token::Let => Some("let"),
+            Token::Recurse => Some("recurse"),
+            Token::Insert => Some("insert"),
+            Token::Update => Some("update"),
+            Token::Upsert => Some("upsert"),
+            Token::Delete => Some("delete"),
+            Token::Set => Some("set"),
+            Token::Returning => Some("returning"),
+            Token::On => Some("on"),
+            _ => None,
+        }
+    }
+}
 
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next()? {
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                '\\' => out.push('\\'),
-                '\'' => out.push('\''),
-                '"' => out.push('"'),
-                other => {
-                    out.push('\\');
-                    out.push(other);
-                }
+fn lex_int(lex: &mut Lexer<Token>) -> Result<i64, LexError> {
+    let raw = lex.slice();
+    if raw.contains('_') {
+        raw.replace('_', "")
+            .parse::<i64>()
+            .map_err(|_| LexError::InvalidInteger)
+    } else {
+        raw.parse::<i64>().map_err(|_| LexError::InvalidInteger)
+    }
+}
+
+fn lex_float(lex: &mut Lexer<Token>) -> Result<f64, LexError> {
+    let raw = lex.slice();
+    if raw.contains('_') {
+        raw.replace('_', "")
+            .parse::<f64>()
+            .map_err(|_| LexError::InvalidFloat)
+    } else {
+        raw.parse::<f64>().map_err(|_| LexError::InvalidFloat)
+    }
+}
+
+fn lex_block_comment(lex: &mut Lexer<Token>) -> FilterResult<(), LexError> {
+    let rem = lex.remainder().as_bytes();
+    let mut depth = 1usize;
+    let mut i = 0;
+
+    while i + 1 < rem.len() {
+        if rem[i] == b'/' && rem[i + 1] == b'*' {
+            depth += 1;
+            i += 2;
+        } else if rem[i] == b'*' && rem[i + 1] == b'/' {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                lex.bump(i);
+                return FilterResult::Skip;
             }
         } else {
-            out.push(c);
+            i += 1;
         }
     }
 
-    Some(out)
+    lex.bump(rem.len());
+    FilterResult::Error(LexError::UnterminatedBlockComment)
 }
 
-fn parse_quoted_ident(lex: &mut logos::Lexer<Token>) -> String {
-    let slice = lex.slice();
-    slice[1..slice.len() - 1].to_string()
+fn lex_string(lex: &mut Lexer<Token>) -> Result<String, LexError> {
+    let rem = lex.remainder();
+    let mut chars = rem.char_indices();
+    let mut out = String::new();
+
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => {
+                lex.bump(idx + 1);
+                return Ok(out);
+            }
+            '\\' => {
+                let Some((esc_idx, esc)) = chars.next() else {
+                    lex.bump(rem.len());
+                    return Err(LexError::UnterminatedString);
+                };
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    '0' => out.push('\0'),
+                    'u' => {
+                        let Some((brace_idx, '{')) = chars.next() else {
+                            lex.bump(esc_idx + esc.len_utf8());
+                            return Err(LexError::InvalidEscapeSequence("\\u".to_owned()));
+                        };
+                        let mut hex = String::new();
+                        let mut end_idx = brace_idx + 1;
+                        let mut closed = false;
+                        for (h_idx, h) in chars.by_ref() {
+                            end_idx = h_idx + h.len_utf8();
+                            if h == '}' {
+                                closed = true;
+                                break;
+                            }
+                            hex.push(h);
+                            if hex.len() > 6 {
+                                break;
+                            }
+                        }
+                        if !closed || hex.is_empty() {
+                            lex.bump(end_idx);
+                            return Err(LexError::InvalidEscapeSequence(format!("\\u{{{hex}")));
+                        }
+                        let code = u32::from_str_radix(&hex, 16).map_err(|_| {
+                            lex.bump(end_idx);
+                            LexError::InvalidEscapeSequence(format!("\\u{{{hex}}}"))
+                        })?;
+                        let unicode_ch = char::from_u32(code).ok_or_else(|| {
+                            lex.bump(end_idx);
+                            LexError::InvalidEscapeSequence(format!("\\u{{{hex}}}"))
+                        })?;
+                        out.push(unicode_ch);
+                    }
+                    other => {
+                        lex.bump(esc_idx + other.len_utf8());
+                        return Err(LexError::InvalidEscapeSequence(format!("\\{other}")));
+                    }
+                }
+            }
+            other => out.push(other),
+        }
+    }
+
+    lex.bump(rem.len());
+    Err(LexError::UnterminatedString)
 }
 
-/// Zerlegt SDL- oder EdgeQL-Quelltext in eine Liste von Tokens inklusive Byte-Spans.
-pub fn tokenize(input: &str) -> Result<Vec<SpannedToken>, LexError> {
-    let mut lexer = Token::lexer(input);
+fn lex_quoted_ident(lex: &mut Lexer<Token>) -> Result<String, LexError> {
+    let rem = lex.remainder();
+    for (idx, ch) in rem.char_indices() {
+        if ch == '`' {
+            let ident = &rem[..idx];
+            lex.bump(idx + 1);
+            if ident.is_empty() {
+                return Err(LexError::InvalidQuotedIdent);
+            }
+            return Ok(ident.to_owned());
+        }
+        if ch == '\n' || ch == '\r' {
+            lex.bump(idx);
+            return Err(LexError::InvalidQuotedIdent);
+        }
+    }
+
+    lex.bump(rem.len());
+    Err(LexError::InvalidQuotedIdent)
+}
+
+/// Computes 1-based `(line, column)` for a byte offset in `source`.
+pub fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
+    let offset = byte_offset.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let col = match prefix.rfind('\n') {
+        Some(pos) => prefix[pos + 1..].chars().count() + 1,
+        None => prefix.chars().count() + 1,
+    };
+    (line, col)
+}
+
+/// Tokenizes an SDL or EdgeQL source string into spanned tokens.
+pub fn tokenize(source: &str) -> Result<Vec<SpannedToken>, SpannedLexError> {
     let mut tokens = Vec::new();
-
-    while let Some(res) = lexer.next() {
-        let span = lexer.span();
-        match res {
+    for (result, span) in Token::lexer(source).spanned() {
+        match result {
             Ok(token) => tokens.push(SpannedToken { token, span }),
-            Err(()) => {
-                return Err(LexError {
-                    slice: lexer.slice().to_string(),
+            Err(error) => {
+                let (line, column) = line_col(source, span.start);
+                return Err(SpannedLexError {
+                    error,
                     span,
+                    line,
+                    column,
                 });
             }
         }
     }
-
     Ok(tokens)
 }
 
@@ -227,141 +444,205 @@ pub fn tokenize(input: &str) -> Result<Vec<SpannedToken>, LexError> {
 mod tests {
     use super::*;
 
-    fn kinds(input: &str) -> Vec<Token> {
+    fn lex_tokens(input: &str) -> Vec<Token> {
         tokenize(input)
-            .expect("Tokenisierung sollte erfolgreich sein")
+            .expect("lexing failed")
             .into_iter()
             .map(|t| t.token)
             .collect()
     }
 
     #[test]
-    fn lex_sdl_schema() {
+    fn lexes_modern_sdl() {
         let sdl = r#"
-            # Benutzer-Typ
-            type User {
-                required name: str {
-                    constraint exclusive;
-                };
-                multi tags: str;
-                multi friends: User;
+            // Compile-time mixin
+            mixin Timestamps {
+                created_at: timestamptz = now()
+            }
+
+            enum Role {
+                User,
+                Admin,
+            }
+
+            struct Address {
+                city: str
+                zip: str
+            }
+
+            type User with Timestamps {
+                name: str
+                email: str @unique
+                age: int = 0
+                role: Role = Role.User
+                address: Address?
+                tags: [str] @index(gin)
+                best_friend: User? @on_delete(set_null)
+                posts: [Post] via Post.author
+                is_adult => self.age >= 18
+                @check(self.age >= 0)
             }
         "#;
 
-        assert_eq!(
-            kinds(sdl),
-            vec![
-                Token::Type,
-                Token::Ident("User".into()),
-                Token::LBrace,
-                Token::Required,
-                Token::Ident("name".into()),
-                Token::Colon,
-                Token::Ident("str".into()),
-                Token::LBrace,
-                Token::Constraint,
-                Token::Exclusive,
-                Token::Semicolon,
-                Token::RBrace,
-                Token::Semicolon,
-                Token::Multi,
-                Token::Ident("tags".into()),
-                Token::Colon,
-                Token::Ident("str".into()),
-                Token::Semicolon,
-                Token::Multi,
-                Token::Ident("friends".into()),
-                Token::Colon,
-                Token::Ident("User".into()),
-                Token::Semicolon,
-                Token::RBrace,
-            ]
-        );
+        let tokens = lex_tokens(sdl);
+        assert_eq!(tokens[0], Token::Mixin);
+        assert_eq!(tokens[1], Token::Ident("Timestamps".into()));
+        assert!(tokens.contains(&Token::Enum));
+        assert!(tokens.contains(&Token::Struct));
+        assert!(tokens.contains(&Token::Type));
+        assert!(tokens.contains(&Token::With));
+        assert!(tokens.contains(&Token::Via));
+        assert!(tokens.contains(&Token::At));
+        assert!(tokens.contains(&Token::Question));
+        assert!(tokens.contains(&Token::FatArrow));
+        assert!(tokens.contains(&Token::SelfKw));
     }
 
     #[test]
-    fn lex_edgeql_select_with_shapes() {
+    fn lexes_edgeql_variant_2_deep_graph() {
         let query = r#"
-            SELECT User {
+            from u in User
+            where u.id == $me && "rust" in u.tags
+            order by u.created_at desc
+            limit 20
+            select {
+                id,
                 name,
-                friends: { name }
+                friend_name: u.best_friend?.name ?? "none",
+                top_posts: from p in u.posts
+                    where p.published && !p.archived
+                    order by p.views desc
+                    limit 3
+                    select {
+                        title,
+                        views,
+                        friend_comments: from c in p.comments
+                            where c.author in u.friends
+                            limit 5
+                            select {
+                                body,
+                                author: { id, name }
+                            }
+                    },
+                draft_count: (from p in u.posts where !p.published).count()
             }
-            FILTER .name = 'Alice' AND .age >= 18
-            LIMIT 10;
         "#;
 
+        let tokens = lex_tokens(query);
         assert_eq!(
-            kinds(query),
-            vec![
-                Token::Select,
+            &tokens[..10],
+            &[
+                Token::From,
+                Token::Ident("u".into()),
+                Token::In,
                 Token::Ident("User".into()),
-                Token::LBrace,
-                Token::Ident("name".into()),
-                Token::Comma,
-                Token::Ident("friends".into()),
-                Token::Colon,
-                Token::LBrace,
-                Token::Ident("name".into()),
-                Token::RBrace,
-                Token::RBrace,
-                Token::Filter,
+                Token::Where,
+                Token::Ident("u".into()),
                 Token::Dot,
-                Token::Ident("name".into()),
-                Token::Eq,
-                Token::String("Alice".into()),
-                Token::And,
-                Token::Dot,
-                Token::Ident("age".into()),
-                Token::GtEq,
-                Token::Int(18),
-                Token::Limit,
-                Token::Int(10),
-                Token::Semicolon,
+                Token::Ident("id".into()),
+                Token::EqEq,
+                Token::Param("me".into()),
             ]
         );
+        assert!(tokens.contains(&Token::AndAnd));
+        assert!(tokens.contains(&Token::QuestionDot));
+        assert!(tokens.contains(&Token::DoubleQuestion));
+        assert!(tokens.contains(&Token::Bang));
+        assert!(tokens.contains(&Token::Order));
+        assert!(tokens.contains(&Token::By));
+        assert!(tokens.contains(&Token::Desc));
+        assert!(tokens.contains(&Token::Limit));
+        assert!(tokens.contains(&Token::Select));
     }
 
     #[test]
-    fn lex_update_operators_and_strings() {
-        let query = r#"UPDATE User SET { tags += 'rust\'s', score := 3.14 };"#;
-
+    fn lexes_numbers_strings_and_escapes() {
+        let input = r#"42 1_000_000 3.14 2_0.5e-2 1e10 "hello\n\"world\"\u{2764}" true false null"#;
+        let tokens = lex_tokens(input);
         assert_eq!(
-            kinds(query),
+            tokens,
             vec![
-                Token::Update,
-                Token::Ident("User".into()),
-                Token::Set,
-                Token::LBrace,
-                Token::Ident("tags".into()),
-                Token::PlusAssign,
-                Token::String("rust's".into()),
-                Token::Comma,
-                Token::Ident("score".into()),
-                Token::Assign,
+                Token::Int(42),
+                Token::Int(1_000_000),
                 Token::Float(3.14),
-                Token::RBrace,
-                Token::Semicolon,
+                Token::Float(20.5e-2),
+                Token::Float(1e10),
+                Token::String("hello\n\"world\"\u{2764}".into()),
+                Token::Bool(true),
+                Token::Bool(false),
+                Token::Null,
             ]
         );
     }
 
     #[test]
-    fn lex_identifiers_and_quoted_keywords() {
+    fn lexes_method_call_on_int_without_consuming_dot() {
+        let tokens = lex_tokens("42.to_str()");
         assert_eq!(
-            kinds("selected type_name `type` SELECT"),
+            tokens,
             vec![
-                Token::Ident("selected".into()),
-                Token::Ident("type_name".into()),
-                Token::Ident("type".into()),
-                Token::Select,
+                Token::Int(42),
+                Token::Dot,
+                Token::Ident("to_str".into()),
+                Token::LParen,
+                Token::RParen,
             ]
         );
     }
 
     #[test]
-    fn lex_invalid_token_returns_error() {
-        let err = tokenize("SELECT @").unwrap_err();
-        assert_eq!(err.slice, "@");
-        assert_eq!(err.span, 7..8);
+    fn lexes_nested_block_comments_and_quoted_idents() {
+        let input = "/* outer /* nested */ still comment */ `order` / 2";
+        let tokens = lex_tokens(input);
+        assert_eq!(
+            tokens,
+            vec![
+                Token::QuotedIdent("order".into()),
+                Token::Slash,
+                Token::Int(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_mutations_grouping_and_policies() {
+        let input = r#"
+            policy read(p, ctx) => p.published || p.author.id == ctx.user_id
+
+            update u in User
+            where u.id == $user_id
+            set { age: u.age + 1 }
+            returning { id, age }
+
+            from p in Post
+            group by p.author.name
+            select { author: p.key }
+        "#;
+
+        let tokens = lex_tokens(input);
+        assert!(tokens.contains(&Token::Policy));
+        assert!(tokens.contains(&Token::OrOr));
+        assert!(tokens.contains(&Token::Update));
+        assert!(tokens.contains(&Token::Set));
+        assert!(tokens.contains(&Token::Returning));
+        assert!(tokens.contains(&Token::Group));
+        assert!(tokens.contains(&Token::By));
+    }
+
+    #[test]
+    fn reports_lex_errors_with_line_and_column() {
+        let err = tokenize("from u in User\nwhere u.name == \"unterminated").unwrap_err();
+        assert_eq!(err.error, LexError::UnterminatedString);
+        assert_eq!(err.line, 2);
+        assert_eq!(err.column, 17);
+
+        let err = tokenize("/* unterminated /* nested */").unwrap_err();
+        assert_eq!(err.error, LexError::UnterminatedBlockComment);
+
+        let err = tokenize(r#""bad \q escape""#).unwrap_err();
+        assert_eq!(err.error, LexError::InvalidEscapeSequence("\\q".into()));
+
+        let err = tokenize("``").unwrap_err();
+        assert_eq!(err.error, LexError::InvalidQuotedIdent);
     }
 }

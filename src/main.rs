@@ -5,12 +5,14 @@ pub mod ir;
 pub mod lexer;
 pub mod parser;
 pub mod schema;
+pub mod server;
 pub mod sqlgen;
 
 use crate::db::{Database, ParamValue};
 use crate::ddl::{DdlOptions, generate_ddl};
 use crate::ir::{LowerOptions, lower_script};
 use crate::schema::Catalog;
+use crate::server::ServerConfig;
 use crate::sqlgen::generate_sql;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -25,10 +27,15 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    let is_serve = args.get(1).is_some_and(|a| a == "serve");
+
     let mut schema_path = PathBuf::from("schema.esdl");
     let mut db_url = std::env::var("DATABASE_URL").ok();
+    let mut host = "127.0.0.1".to_owned();
+    let mut port: u16 = 8080;
+    let mut pool_size: usize = 16;
 
-    let mut i = 1;
+    let mut i = if is_serve { 2 } else { 1 };
     while i < args.len() {
         match args[i].as_str() {
             "--schema" if i + 1 < args.len() => {
@@ -39,13 +46,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 db_url = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--host" if i + 1 < args.len() => {
+                host = args[i + 1].clone();
+                i += 2;
+            }
+            "--port" if i + 1 < args.len() => {
+                port = args[i + 1].parse()?;
+                i += 2;
+            }
+            "--pool-size" if i + 1 < args.len() => {
+                pool_size = args[i + 1].parse()?;
+                i += 2;
+            }
             "--offline" => {
                 db_url = None;
                 i += 1;
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: EdgeDbRust [--schema <path>] [--db <postgres_url> | --offline]\n\
+                    "Usage:\n\
+                     EdgeDbRust [--schema <path>] [--db <postgres_url> | --offline]\n\
+                     EdgeDbRust serve [--host 127.0.0.1] [--port 8080] [--pool-size 16] [--schema <path>] [--db <postgres_url>]\n\
                      Environment: DATABASE_URL"
                 );
                 return Ok(());
@@ -66,6 +87,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         catalog.enums.len(),
         catalog.structs.len()
     );
+
+    if is_serve {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        return rt.block_on(server::serve(
+            catalog,
+            ServerConfig {
+                host,
+                port,
+                db_url,
+                pool_size,
+            },
+        ));
+    }
 
     let mut database = match db_url {
         Some(ref url) => match Database::connect(url, catalog.clone()) {

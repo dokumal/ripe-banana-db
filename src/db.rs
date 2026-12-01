@@ -218,7 +218,7 @@ impl ParamValue {
 }
 
 /// Owned, typed parameter slot ready to be borrowed as `&(dyn ToSql + Sync)`.
-enum BoundParam {
+pub enum BoundParam {
     Bool(Option<bool>),
     Int(Option<i64>),
     Int32(Option<i32>),
@@ -231,7 +231,7 @@ enum BoundParam {
 }
 
 impl BoundParam {
-    fn from_value(val: &ParamValue, hint: Option<&IrType>) -> Result<Self, DbError> {
+    pub fn from_value(val: &ParamValue, hint: Option<&IrType>) -> Result<Self, DbError> {
         match val {
             ParamValue::Null => Ok(match hint {
                 Some(IrType::Scalar(ScalarType::Uuid)) => BoundParam::Uuid(None),
@@ -264,7 +264,7 @@ impl BoundParam {
         }
     }
 
-    fn as_to_sql(&self) -> &(dyn ToSql + Sync) {
+    pub fn as_to_sql(&self) -> &(dyn ToSql + Sync) {
         match self {
             BoundParam::Bool(v) => v,
             BoundParam::Int(v) => v,
@@ -410,7 +410,7 @@ impl Database {
     }
 }
 
-fn bind_params(
+pub fn bind_params(
     ir_params: &[IrParam],
     values: &HashMap<String, ParamValue>,
 ) -> Result<Vec<BoundParam>, DbError> {
@@ -423,6 +423,24 @@ fn bind_params(
             ))
         })?;
         bound.push(BoundParam::from_value(val, p.inferred_ty.as_ref())?);
+    }
+    Ok(bound)
+}
+
+pub fn bind_json_params(
+    ir_params: &[IrParam],
+    values: &HashMap<String, JsonValue>,
+) -> Result<Vec<BoundParam>, DbError> {
+    let mut bound = Vec::with_capacity(ir_params.len());
+    for p in ir_params {
+        let json_val = values.get(&p.name).ok_or_else(|| {
+            DbError::Param(format!(
+                "missing required parameter `${}` (slot ${})",
+                p.name, p.index
+            ))
+        })?;
+        let pv = ParamValue::from_json(json_val, p.inferred_ty.as_ref())?;
+        bound.push(BoundParam::from_value(&pv, p.inferred_ty.as_ref())?);
     }
     Ok(bound)
 }
@@ -441,7 +459,7 @@ fn execute_compiled_stmt(
     rows.iter().map(row_to_json).collect()
 }
 
-fn row_to_json(row: &Row) -> Result<JsonValue, DbError> {
+pub fn row_to_json(row: &Row) -> Result<JsonValue, DbError> {
     if row.is_empty() {
         return Ok(JsonValue::Null);
     }
